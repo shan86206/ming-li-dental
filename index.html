@@ -333,10 +333,58 @@ button.clinic-pill:hover{background:var(--hover);box-shadow:inset 0 0 0 1.5px va
 .notice-card.urgent .notice-icon{background:#fbe9e4;color:#b23a2e;box-shadow:0 0 0 1px #f0c9c0}
 .notice-card.urgent h2{color:#a83a2c}
 .notice-card.urgent .notice-ok{background:#a83a2c;box-shadow:0 10px 24px rgba(168,58,44,.3)}
+
+/* 公告常駐橫幅：生效期間一直留在頁面頂部，關閉彈窗後點它可重新打開 */
+.notice-banner{
+  display:flex;align-items:center;gap:11px;width:100%;margin:0 0 14px;
+  padding:12px 14px;border:1px solid var(--hover-ring);border-radius:16px;
+  background:var(--amber-bg);color:var(--ink);text-align:left;
+  box-shadow:0 10px 26px rgba(115,76,44,.13);
+  transition:background .15s ease,box-shadow .15s ease,transform .15s ease;
+}
+.notice-banner:hover,.notice-banner:focus-visible{
+  background:var(--hover);
+  box-shadow:inset 0 0 0 1.5px var(--hover-ring),0 10px 26px rgba(115,76,44,.13);
+}
+.notice-banner:focus-visible{outline:2px solid var(--svc-lit);outline-offset:-2px}
+.notice-banner:active{transform:scale(.99)}
+.notice-banner-icon{
+  flex:none;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;
+  background:var(--card);color:var(--amber);box-shadow:0 0 0 1px var(--line);
+}
+.notice-banner-icon svg{width:20px;height:20px}
+.notice-banner-text{flex:1;min-width:0;font-size:15px;line-height:1.5;overflow-wrap:break-word}
+.notice-banner-text b{color:var(--accent-deep);font-weight:900}
+.notice-banner-more{
+  flex:none;padding:6px 11px;border-radius:999px;background:var(--card);
+  border:1px solid var(--line);color:var(--accent-deep);
+  font-size:13px;font-weight:900;white-space:nowrap;
+}
+.notice-banner.urgent{background:#fbe9e4;border-color:#f0c9c0}
+.notice-banner.urgent:hover,.notice-banner.urgent:focus-visible{background:#f7ddd4;box-shadow:inset 0 0 0 1.5px #e3a08e,0 10px 26px rgba(168,58,44,.16)}
+.notice-banner.urgent .notice-banner-icon{color:#b23a2e;box-shadow:0 0 0 1px #f0c9c0}
+.notice-banner.urgent .notice-banner-text b{color:#a83a2c}
+.notice-banner.urgent .notice-banner-more{border-color:#f0c9c0;color:#a83a2c}
+@media(max-width:420px){
+  .notice-banner{gap:9px;padding:11px 12px}
+  .notice-banner-icon{width:34px;height:34px}
+  .notice-banner-text{font-size:14.5px}
+  .notice-banner-more{padding:5px 9px;font-size:12.5px}
+}
+@media(prefers-reduced-motion:reduce){.notice-banner{transition:none}.notice-banner:active{transform:none}}
 </style>
 </head>
 <body>
 <main class="wrap">
+  <!-- 公告常駐橫幅：有生效中公告時顯示在頁面頂部（內容由 notice.json 驅動），
+       點了重新打開公告彈窗；公告過期或未生效時自動隱藏 -->
+  <button type="button" class="notice-banner" id="noticeBanner" aria-haspopup="dialog" hidden>
+    <span class="notice-banner-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>
+    </span>
+    <span class="notice-banner-text"><b id="noticeBannerTitle"></b><span id="noticeBannerBody"></span></span>
+    <span class="notice-banner-more">點看詳情 ›</span>
+  </button>
   <div id="panels"></div>
 </main>
 
@@ -813,7 +861,10 @@ document.getElementById("barPhone").addEventListener("click",function(){
    notice.json（單檔放到 GitHub Pages / Vercel 時，放在 index.html 旁邊）。
    index.html 不內嵌備份公告：讀不到檔案、檔案為空／格式不完整或公告過期，
    就完全不跳彈窗，頁面照常顯示。網址加 ?notice=demo 時，用 notice.json
-   的內容強制顯示預覽；notice.json 也讀不到則不跳。 */
+   的內容強制顯示預覽；notice.json 也讀不到則不跳。
+   彈窗自動跳出只跳一次（按過「知道了」／打叉後同一則不再自動跳），但只要
+   公告生效中，頁面頂部就常駐一條公告橫幅（title＋body 第一行），病人沒
+   注意看、關掉彈窗後，點橫幅即可重新打開公告；公告過期橫幅自動消失。 */
 var NOTICE_READ_KEY = "mingli-notice-read";
 var noticeData = null;        /* 已載入的公告設定（null=尚未載入） */
 var noticeDismissed = false;  /* 本次開啟已關閉，不再重跳 */
@@ -847,16 +898,46 @@ function noticeAppliesHere(n){
 
 var noticeOverlay=document.getElementById("noticeOverlay");
 var noticeCard=document.getElementById("noticeCard");
+var noticeBanner=document.getElementById("noticeBanner");
 var noticeLastFocus=null;
+var noticeRefreshTimer=null;
 
-function maybeShowNotice(){
+/* 公告目前是否要在這一頁出現（生效中＋scope 符合；demo 預覽強制出現） */
+function noticeActiveHere(n){
+  if(!n) return false;
+  if(noticeDemo) return true;
+  return noticeInEffect(n)&&noticeAppliesHere(n);
+}
+/* 常駐橫幅：與已讀狀態無關，公告生效期間一直都在，過期自動消失 */
+function updateNoticeBanner(){
   var n=noticeData;
-  if(!n||noticeDismissed||noticeOverlay.classList.contains("open")) return;
-  if(!noticeDemo){
-    if(!noticeInEffect(n)) return;
-    if(!noticeAppliesHere(n)) return;
-    if(noticeReadId()===n.id) return; /* 同一則按過「知道了」就不再跳 */
-  }
+  if(!noticeActiveHere(n)){ noticeBanner.hidden=true; return; }
+  document.getElementById("noticeBannerTitle").textContent=n.title+"：";
+  document.getElementById("noticeBannerBody").textContent=
+    n.body.split(/\r?\n/)[0].trim();
+  noticeBanner.classList.toggle("urgent",n.level==="urgent");
+  noticeBanner.hidden=false;
+}
+/* 頁面開著跨過生效起訖時，橫幅自動出現／消失，不用重新整理 */
+function scheduleNoticeRefresh(){
+  if(noticeRefreshTimer) clearTimeout(noticeRefreshTimer);
+  var n=noticeData;
+  if(!n||noticeDemo) return;
+  var now=Date.now(), next=Infinity;
+  var start=n.startsAt?Date.parse(n.startsAt):NaN;
+  var end=n.endsAt?Date.parse(n.endsAt):NaN;
+  if(!isNaN(start)&&start>now) next=Math.min(next,start);
+  if(!isNaN(end)&&end>=now) next=Math.min(next,end+1);
+  if(next===Infinity) return;
+  /* setTimeout 上限約 24.8 天，超過先分段等，醒來再重新排 */
+  noticeRefreshTimer=setTimeout(function(){
+    updateNoticeBanner();
+    scheduleNoticeRefresh();
+  },Math.min(next-now,2147483647));
+}
+function openNotice(){
+  var n=noticeData;
+  if(!n||noticeOverlay.classList.contains("open")) return;
   document.getElementById("noticeTitle").textContent=n.title;
   document.getElementById("noticeBody").textContent=n.body;
   noticeCard.classList.toggle("urgent",n.level==="urgent");
@@ -865,19 +946,32 @@ function maybeShowNotice(){
   document.body.style.overflow="hidden";
   document.getElementById("noticeOk").focus();
 }
+function maybeShowNotice(){
+  var n=noticeData;
+  updateNoticeBanner();
+  if(!n||noticeDismissed||noticeOverlay.classList.contains("open")) return;
+  if(!noticeDemo){
+    if(!noticeActiveHere(n)) return;
+    if(noticeReadId()===n.id) return; /* 同一則按過「知道了」就不再自動跳，橫幅仍在 */
+  }
+  openNotice();
+}
 function closeNotice(){
   if(!noticeOverlay.classList.contains("open")) return;
   noticeOverlay.classList.remove("open");
   document.body.style.overflow="";
   noticeDismissed=true;
   if(noticeData&&!noticeDemo) markNoticeRead(noticeData.id);
+  updateNoticeBanner(); /* 彈窗關了，橫幅留著，病人隨時點得回公告 */
   if(noticeLastFocus&&noticeLastFocus.focus) noticeLastFocus.focus();
 }
 document.getElementById("noticeOk").addEventListener("click",closeNotice);
 document.getElementById("noticeClose").addEventListener("click",closeNotice);
 noticeOverlay.addEventListener("click",function(e){if(e.target===noticeOverlay)closeNotice();});
 document.addEventListener("keydown",function(e){if(e.key==="Escape")closeNotice();});
-/* scope 指定某位醫師時，切到該醫師頁才跳 */
+/* 點橫幅重新打開公告（不受已讀／本次已關閉影響） */
+noticeBanner.addEventListener("click",openNotice);
+/* scope 指定某位醫師時，切到該醫師頁才跳；橫幅也隨頁面 scope 更新 */
 window.addEventListener("hashchange",function(){ setTimeout(maybeShowNotice,0); });
 
 (function loadNotice(){
@@ -889,7 +983,7 @@ window.addEventListener("hashchange",function(){ setTimeout(maybeShowNotice,0); 
       .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); })
       .then(function(n){
         if(!isValidNotice(n)) throw new Error("invalid notice");
-        noticeData=n; maybeShowNotice();
+        noticeData=n; scheduleNoticeRefresh(); maybeShowNotice();
       })
       .catch(function(){ tryNext(i+1); });
   }

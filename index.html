@@ -288,6 +288,51 @@ button.clinic-pill:hover{background:var(--hover);box-shadow:inset 0 0 0 1.5px va
 .svc-body p{margin:0 0 12px}
 .svc-body ul{margin:0;padding-left:20px;display:grid;gap:6px}
 .note{background:var(--soft);border-radius:12px;padding:12px 14px;font-size:13.5px;color:var(--ink2);margin-top:16px}
+
+/* 休診／臨時通知彈窗（notice.json 驅動） */
+.notice-overlay{
+  position:fixed;inset:0;z-index:60;background:rgba(82,60,40,.48);
+  backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
+  display:none;align-items:center;justify-content:center;padding:20px 16px;
+}
+.notice-overlay.open{display:flex}
+.notice-card{
+  position:relative;width:min(420px,100%);max-height:88dvh;overflow:auto;
+  background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:24px;
+  box-shadow:0 24px 60px rgba(82,60,40,.32);padding:32px 26px 24px;text-align:center;
+  animation:notice-in .22s ease-out;
+}
+@keyframes notice-in{from{transform:translateY(14px) scale(.97);opacity:.4}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){.notice-card{animation:none}}
+.notice-close{
+  position:absolute;top:12px;right:12px;width:44px;height:44px;border-radius:50%;
+  border:1px solid var(--line);background:var(--soft);color:var(--ink);font-size:20px;line-height:1;
+}
+.notice-close:hover{background:var(--hover)}
+.notice-icon{
+  width:60px;height:60px;margin:2px auto 16px;border-radius:50%;
+  background:var(--amber-bg);color:var(--amber);display:grid;place-items:center;
+  box-shadow:0 0 0 1px var(--line);
+}
+.notice-icon svg{width:29px;height:29px}
+.notice-card h2{
+  font-family:"Noto Serif TC",serif;font-size:25px;font-weight:900;letter-spacing:.08em;
+  margin:0;color:var(--accent-deep);
+}
+.notice-body{
+  margin:14px 0 0;font-size:16px;line-height:1.8;color:var(--ink);text-align:left;
+  white-space:pre-line;overflow-wrap:break-word;
+}
+.notice-ok{
+  width:100%;margin-top:24px;border:0;border-radius:14px;padding:15px;min-height:54px;
+  background:var(--btn);color:#fff;font-size:17px;font-weight:900;letter-spacing:.06em;
+  box-shadow:0 10px 24px rgba(124,79,42,.3);
+}
+.notice-ok:active{transform:scale(.98)}
+/* 緊急通知（颱風休診等）：level:"urgent" */
+.notice-card.urgent .notice-icon{background:#fbe9e4;color:#b23a2e;box-shadow:0 0 0 1px #f0c9c0}
+.notice-card.urgent h2{color:#a83a2c}
+.notice-card.urgent .notice-ok{background:#a83a2c;box-shadow:0 10px 24px rgba(168,58,44,.3)}
 </style>
 </head>
 <body>
@@ -317,6 +362,19 @@ button.clinic-pill:hover{background:var(--hover);box-shadow:inset 0 0 0 1.5px va
       <button type="button" class="close" id="closeBtn" aria-label="關閉">×</button>
     </div>
     <div id="sheetBody"></div>
+  </div>
+</div>
+
+<!-- 休診／臨時通知彈窗：內容由 notice.json 驅動（見下方 JS），無生效中通知時不顯示 -->
+<div class="notice-overlay" id="noticeOverlay">
+  <div class="notice-card" id="noticeCard" role="alertdialog" aria-modal="true" aria-labelledby="noticeTitle" aria-describedby="noticeBody">
+    <button type="button" class="notice-close" id="noticeClose" aria-label="關閉公告">×</button>
+    <div class="notice-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>
+    </div>
+    <h2 id="noticeTitle"></h2>
+    <p class="notice-body" id="noticeBody"></p>
+    <button type="button" class="notice-ok" id="noticeOk">知道了</button>
   </div>
 </div>
 
@@ -744,6 +802,100 @@ document.getElementById("panels").addEventListener("keydown",function(e){
 document.getElementById("barPhone").addEventListener("click",function(){
   openPhone(ENTITIES[current]);
 });
+
+/* ---- 休診／臨時通知彈窗 ----
+   公告內容放在 notice.json，改那一個檔案即可更新，不用改網頁：
+   - enabled 開關、title/body 標題內文、startsAt/endsAt 生效起訖（過期自動消失）
+   - scope: "all"=全診所（首頁＋兩位醫師頁）、"sun"=只跳孫醫師頁、"ko"=只跳柯醫師頁
+   - level: "normal"=一般（米棕）、"urgent"=緊急（紅色，如颱風休診）
+   - 換新公告換一個 id：按過「知道了」的人只會被同一個 id 擋下，新 id 會再跳
+   讀取順序：assets/notice.json（本 Space 實際提供檔案的位置）→
+   notice.json（單檔放到 GitHub Pages / Vercel 時，放在 index.html 旁邊）。
+   index.html 不內嵌備份公告：讀不到檔案、檔案為空／格式不完整或公告過期，
+   就完全不跳彈窗，頁面照常顯示。網址加 ?notice=demo 時，用 notice.json
+   的內容強制顯示預覽；notice.json 也讀不到則不跳。 */
+var NOTICE_READ_KEY = "mingli-notice-read";
+var noticeData = null;        /* 已載入的公告設定（null=尚未載入） */
+var noticeDismissed = false;  /* 本次開啟已關閉，不再重跳 */
+var noticeDemo = /[?&]notice=demo(&|$)/.test(location.search);
+
+function noticeReadId(){
+  try{ return localStorage.getItem(NOTICE_READ_KEY) || ""; }catch(e){ return ""; }
+}
+function markNoticeRead(id){
+  try{ localStorage.setItem(NOTICE_READ_KEY,id); }catch(e){}
+}
+function isValidNotice(n){
+  return !!n && typeof n==="object" &&
+    typeof n.id==="string" && n.id!=="" &&
+    typeof n.title==="string" && n.title!=="" &&
+    typeof n.body==="string" && n.body!=="";
+}
+function noticeInEffect(n){
+  if(n.enabled===false) return false;
+  var now=Date.now();
+  var start=n.startsAt?Date.parse(n.startsAt):NaN;
+  var end=n.endsAt?Date.parse(n.endsAt):NaN;
+  if(!isNaN(start)&&now<start) return false;
+  if(!isNaN(end)&&now>end) return false;
+  return true;
+}
+function noticeAppliesHere(n){
+  if(!n.scope||n.scope==="all"||n.scope==="clinic") return true;
+  return n.scope===current; /* "sun" / "ko" 只跳該醫師頁 */
+}
+
+var noticeOverlay=document.getElementById("noticeOverlay");
+var noticeCard=document.getElementById("noticeCard");
+var noticeLastFocus=null;
+
+function maybeShowNotice(){
+  var n=noticeData;
+  if(!n||noticeDismissed||noticeOverlay.classList.contains("open")) return;
+  if(!noticeDemo){
+    if(!noticeInEffect(n)) return;
+    if(!noticeAppliesHere(n)) return;
+    if(noticeReadId()===n.id) return; /* 同一則按過「知道了」就不再跳 */
+  }
+  document.getElementById("noticeTitle").textContent=n.title;
+  document.getElementById("noticeBody").textContent=n.body;
+  noticeCard.classList.toggle("urgent",n.level==="urgent");
+  noticeLastFocus=document.activeElement;
+  noticeOverlay.classList.add("open");
+  document.body.style.overflow="hidden";
+  document.getElementById("noticeOk").focus();
+}
+function closeNotice(){
+  if(!noticeOverlay.classList.contains("open")) return;
+  noticeOverlay.classList.remove("open");
+  document.body.style.overflow="";
+  noticeDismissed=true;
+  if(noticeData&&!noticeDemo) markNoticeRead(noticeData.id);
+  if(noticeLastFocus&&noticeLastFocus.focus) noticeLastFocus.focus();
+}
+document.getElementById("noticeOk").addEventListener("click",closeNotice);
+document.getElementById("noticeClose").addEventListener("click",closeNotice);
+noticeOverlay.addEventListener("click",function(e){if(e.target===noticeOverlay)closeNotice();});
+document.addEventListener("keydown",function(e){if(e.key==="Escape")closeNotice();});
+/* scope 指定某位醫師時，切到該醫師頁才跳 */
+window.addEventListener("hashchange",function(){ setTimeout(maybeShowNotice,0); });
+
+(function loadNotice(){
+  var candidates=["data:application/json;base64,eyJf6Kqq5piOIjoi5pS56YCZ5YCL5qqU5qGI5Y2z5Y+v5pu05paw5YWs5ZGK77yM5LiN55So5pS557ay6aCB44CCZW5hYmxlZD3plovpl5zvvJtzdGFydHNBdC9lbmRzQXQ955Sf5pWI6LW36KiW77yIKzA4OjAwIOeCuuWPsOWMl+aZgumWk++8jOmBjuacn+iHquWLlea2iOWkse+8ie+8m3Njb3BlOiBhbGw95YWo6Ki65omA77yI6aaW6aCB77yL5YWp5L2N6Yar5bir6aCB77yJ44CBc3VuPeWPqui3s+Wtq+iBlui7kumGq+W4q+mggeOAgWtvPeWPqui3s+afr+Wum+W7t+mGq+W4q+mgge+8m2xldmVsOiBub3JtYWw95LiA6Iis77yI57Gz5qOV77yJ44CBdXJnZW50Pee3iuaApe+8iOe0heiJsu+8ie+8m+aPm+S4gOWJh+aWsOWFrOWRiuiri+aPm+S4gOWAi+aWsOeahCBpZO+8jOaMiemBjuOAjOefpemBk+S6huOAjeeahOS6uuaJjeacg+WGjeeci+WIsOOAgiIsImJvZHkiOiIyMDI2LzEyLzI0ICjlm5sp6IezIDIwMjYvMTIvMjUgKOS6lCnkvJHoqLrvvIzpgKDmiJDkuI3kvr/mlazoq4vopovoq5LjgIJcbuWmgumcgOmgkOe0hO+8jOiri+aWvOmWgOiouuaZgumWk+S+humbuyAwNi02NTI1NzE244CCIiwiZW5hYmxlZCI6dHJ1ZSwiZW5kc0F0IjoiMjAyNi0xMi0yNVQyMzo1OTo1OSswODowMCIsImlkIjoiMjAyNi0xMi0yNC1jbG9zZWQiLCJsZXZlbCI6Im5vcm1hbCIsInNjb3BlIjoiYWxsIiwic3RhcnRzQXQiOiIyMDI2LTEyLTE4VDAwOjAwOjAwKzA4OjAwIiwidGl0bGUiOiLkvJHoqLrlhazlkYoifQ==","notice.json"];
+  function tryNext(i){
+    if(i>=candidates.length){ noticeData=null; return; } /* 讀不到公告就不跳彈窗 */
+    /* 加時間戳＋no-store，避免瀏覽器快取舊公告 */
+    fetch(candidates[i]+"?t="+Date.now(),{cache:"no-store"})
+      .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function(n){
+        if(!isValidNotice(n)) throw new Error("invalid notice");
+        noticeData=n; maybeShowNotice();
+      })
+      .catch(function(){ tryNext(i+1); });
+  }
+  if(window.fetch) tryNext(0);
+  /* 無法讀取 notice.json 時不顯示公告，頁面照常運作 */
+})();
 </script>
 </body>
 </html>
